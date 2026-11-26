@@ -8,6 +8,10 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="UT System Campuses">
 <meta property="og:description" content="An interactive story map of the five University of Tennessee System campuses, from Knoxville in 1794 to UT Southern in 2021.">
+<meta property="og:url" content="https://juliahyman.github.io/ut-system-campuses/">
+<meta property="og:image" content="https://upload.wikimedia.org/wikipedia/commons/thumb/5/56/Ayres_Hall%2C_University_of_Tennessee_at_Knoxville%2C_Fort_Sanders%2C_Knoxville%2C_TN.jpg/1280px-Ayres_Hall%2C_University_of_Tennessee_at_Knoxville%2C_Fort_Sanders%2C_Knoxville%2C_TN.jpg">
+<meta property="og:image:alt" content="Ayres Hall on the UT Knoxville campus">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23FF8200'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='15' font-weight='700' fill='%23fff' text-anchor='middle'%3EUT%3C/text%3E%3C/svg%3E">
 <!-- StoryMapJS is pinned to a fixed version so Knight Lab updates can't change the site unexpectedly. -->
 <link rel="stylesheet" href="https://cdn.knightlab.com/libs/storymapjs/0.9.6/css/storymap.css">
@@ -27,10 +31,21 @@
   #storymap-embed { width: 100%; height: calc(100% - var(--bar-h)); }
   #storymap-embed .vco-storyslider .source, #storymap-embed p.source { font-size: 0.85em; opacity: 0.8; }
   .error { padding: 24px 16px; font: 16px/1.5 system-ui, sans-serif; }
+  /* Enrollment bar chart on the closing slide (same classes as text.html). */
+  #storymap-embed .enroll { margin: 0 0 1em; }
+  #storymap-embed .enroll-title { display: block; font: 600 13px/1.3 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .04em; color: var(--ut-smokey); margin: 0 0 8px; }
+  #storymap-embed .enroll-list { list-style: none; margin: 0; padding: 0; }
+  #storymap-embed .enroll-list li { display: grid; grid-template-columns: minmax(0, 11em) 1fr 4.2em; align-items: center; gap: 8px; margin: 0 0 6px; padding: 0; font-size: 0.9em; line-height: 1.3; }
+  #storymap-embed .enroll-list li::before { content: none; }
+  #storymap-embed .enroll-track { height: 14px; }
+  #storymap-embed .enroll-bar { display: block; height: 100%; min-width: 3px; background: var(--ut-orange); border-radius: 0 4px 4px 0; }
+  #storymap-embed .enroll-num { text-align: right; font-variant-numeric: tabular-nums; }
+  #storymap-embed .enroll-note { font-size: 0.85em; margin: 6px 0 0; }
   /* On phones, keep slide headings from filling the whole screen. */
   @media (max-width: 600px) {
     #storymap-embed .vco-headline { font-size: 28px; line-height: 1.1; }
     #storymap-embed .vco-headline-title { font-size: 34px; line-height: 1.05; }
+    #storymap-embed .enroll-list li { grid-template-columns: minmax(0, 7.5em) 1fr 3.8em; gap: 6px; }
   }
 </style>
 </head>
@@ -45,6 +60,39 @@
 
 <script>
   var storymap;
+
+  // StoryMapJS frames its overview slides as if the whole window were map, so on wide
+  // screens the text panel covers Knoxville. Refit the overview to the part of the map
+  // that is actually visible. (Uses StoryMapJS internals; safe because the version is pinned.)
+  function fitOverview(sm) {
+    var m = sm._map;
+    if (!m || !m._markerOverview || !m._map) return;
+    m._markerOverview = function () {
+      var points = this._getAllMarkersBounds(this._markers);
+      if (!points.length) return;
+      this._line_active.setStyle({ opacity: 0 });
+      var map = this._map, size = map.getSize();
+      // In landscape the story panel covers the right side of the map; keep pins left of it.
+      var panelLeft = sm.options.layout === 'landscape' ? sm._el.storyslider.offsetLeft : size.x;
+      var topLeft = L.point(40, 70);                             // room for the menu bar and pin heads
+      var bottomRight = L.point(size.x - panelLeft + 40, 40);
+      var bounds = L.latLngBounds(points);
+      // StoryMapJS replaces Leaflet's getBoundsZoom, so find the closest zoom that fits by hand.
+      var zoom = map.getMaxZoom();
+      while (zoom > map.getMinZoom()) {
+        var span = map.project(bounds.getSouthEast(), zoom).subtract(map.project(bounds.getNorthWest(), zoom));
+        if (span.x + topLeft.x + bottomRight.x <= size.x && span.y + topLeft.y + bottomRight.y <= size.y) break;
+        zoom--;
+      }
+      var mid = map.project(bounds.getSouthEast(), zoom).add(map.project(bounds.getNorthWest(), zoom)).divideBy(2);
+      var center = map.unproject(mid.add(bottomRight.subtract(topLeft).divideBy(2)), zoom);
+      var anim = { animate: true, duration: sm.options.duration / 1000, easeLinearity: 0.1 };
+      map.setView(center, zoom, { pan: anim, zoom: anim });
+      if (this._mini_map) this._mini_map.minimize();
+    };
+    if (sm.data.slides[sm.current_slide] && sm.data.slides[sm.current_slide].type === 'overview') m._markerOverview();
+  }
+
   var params = new URLSearchParams(window.location.search);
   var startSlide = parseInt(params.get('start_at_slide') || '0', 10) || 0;
 
@@ -59,7 +107,34 @@
         line_opacity: 0.8,
         calculate_zoom: false
       });
+      fitOverview(storymap);
+      // StoryMapJS 0.9.6 ignores start_at_slide, so jump there ourselves.
+      if (startSlide > 0 && startSlide < data.storymap.slides.length) storymap.goTo(startSlide);
       window.addEventListener('resize', function () { storymap.updateDisplay(); });
+
+      // Keep the address bar in step with the current slide, so any slide can be shared as a link.
+      // StoryMapJS reports some slide changes on the story map and some (marker clicks) on the map.
+      function syncUrl() {
+        var n = storymap.current_slide;
+        var url = n > 0 ? '?start_at_slide=' + n : window.location.pathname;
+        history.replaceState(null, '', url + window.location.hash);
+      }
+      storymap.on('change', syncUrl);
+      storymap._map.on('change', function () { setTimeout(syncUrl, 0); });
+
+      // Left/right arrow keys move between slides (except while the map itself has focus,
+      // where Leaflet uses the arrows to pan).
+      document.addEventListener('keydown', function (e) {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (e.target.closest && e.target.closest('.leaflet-container, input, textarea, select')) return;
+        var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        var next = storymap.current_slide + step;
+        if (next < 0 || next >= data.storymap.slides.length) return;
+        e.preventDefault();
+        storymap.goTo(next);
+        syncUrl();
+      });
     })
     .catch(function () {
       document.getElementById('storymap-embed').innerHTML =
