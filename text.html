@@ -40,7 +40,7 @@
   <div id="story"><p>Loading…</p></div>
 </main>
 <script>
-  fetch('storymap.json').then(function (r) { return r.json(); }).then(function (data) {
+  fetch('storymap.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }).then(function (data) {
     var out = '';
     data.storymap.slides.forEach(function (s, i) {
       var t = s.text || {}, m = s.media || {};
